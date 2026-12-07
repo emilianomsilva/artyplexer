@@ -1,7 +1,7 @@
 # Artyplexer
 
 <p align="center">
-  <img src="frontend/public/artyplexer.png" alt="Artyplexer app icon" width="96" height="96">
+  <img src="frontend/public/artyplexer.svg" alt="Artyplexer app icon" width="96" height="96">
 </p>
 
 **English (US)** · [Português (Brasil)](README.pt-BR.md)
@@ -12,7 +12,7 @@
 ![Svelte 4](https://img.shields.io/badge/Svelte-4-FF3E00?logo=svelte&logoColor=white)
 ![TypeScript 5](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![Vite 5](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)
-![Rust 2024](https://img.shields.io/badge/Rust-2024-333333?logo=rust)
+![Go 1.23](https://img.shields.io/badge/Go-1.23-00ADD8?logo=go&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)
 
 Artyplexer brings WhatsApp, Telegram, Discord, Slack, and other web services together in a single desktop window. Each service has its own persistent session. The interface defaults to US English and includes a Brazilian Portuguese translation.
@@ -29,13 +29,13 @@ On macOS, use Command in place of Ctrl.
 | --- | --- | --- |
 | Desktop app ([`electron/`](electron/)) | Electron 45, Chromium 156, JavaScript, and embedded Node.js | Windows, system tray, webviews, per-service sessions, and IPC |
 | Interface ([`frontend/`](frontend/)) | Svelte 4, TypeScript 5, Vite 5, and CSS | Sidebar, navigation, settings, downloads, and translation catalogs |
-| Media helper ([`rust-helper/`](rust-helper/)) | Rust (2024 edition), Cargo, Serde, and serde_json | Temporary media storage and JSON communication with Electron over standard input and output |
-| Development tools | Node.js 22, npm, svelte-check, and Cargo | Dependency installation, type checking, and testing |
+| Media helper ([`go-helper/`](go-helper/)) | Go (stdlib only) | Temporary media storage and JSON communication with Electron over standard input and output |
+| Development tools | Node.js 22, npm, svelte-check, and Go | Dependency installation, type checking, and testing |
 | Packaging and CI | electron-builder 26 and GitHub Actions | DEB packages for Linux, NSIS installers for Windows, and DMG images for macOS |
 
 ## Development
 
-Install Node.js 22 with npm and the stable Rust toolchain with Cargo.
+Install Node.js 22 with npm and Go 1.23+.
 
 ```sh
 npm ci
@@ -46,7 +46,7 @@ npm start
 
 ```sh
 npm --prefix frontend run check
-cargo test --manifest-path rust-helper/Cargo.toml
+go -C go-helper test ./...
 npm test
 ```
 
@@ -54,7 +54,7 @@ npm test
 
 ## Packaging and installation
 
-- **Linux** · `npm run dist` generates a `.deb` file in `dist/`. For a per-user installation, run `npm run pack` followed by `./scripts/install-user.sh`.
+- **Linux** · `npm run dist` generates a `.deb` file in `dist/`. Install or upgrade it with `sudo apt install ./dist/artyplexer_*.deb`. For a per-user installation, run `npm run pack` followed by `./scripts/install-user.sh`.
 - **Windows** · `npm run dist:win` generates an NSIS installer in `dist/`.
 - **macOS** · `npm run dist:mac` generates a DMG in `dist/` for the build Mac's architecture. CI builds use ad-hoc signing and lack Apple notarization, so Gatekeeper may block them.
 

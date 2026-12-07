@@ -1,10 +1,10 @@
 'use strict';
 /**
- * Artyplexer main process: Electron shell + Rust media backend.
+ * Artyplexer main process: Electron shell + Go media backend.
  *
  * - One BrowserWindow per service with isolated session partition
  *   (persist:<id>).
- * - Downloads intercepted via will-download into the Rust temp store
+ * - Downloads intercepted via will-download into the Go temp store
  *   (7-day retention), with auto-preview for overlay-initiated fetches.
  * - Native tray, notifications, dialogs, single instance.
  * - Svelte control UI talks to main over context-bridged IPC.
@@ -126,7 +126,7 @@ function saveConfig() {
   } catch (e) { console.error('save config:', e.message); }
 }
 
-/* ---------------- Rust media backend (stdio JSON) ---------------- */
+/* ---------------- Go media backend (stdio JSON) ---------------- */
 class MediaBackend {
   constructor() {
     this.proc = null;
@@ -136,7 +136,7 @@ class MediaBackend {
   }
   sidecarPath() {
     const executable = process.platform === 'win32' ? 'artyplexer-media.exe' : 'artyplexer-media';
-    const dev = path.join(__dirname, '..', 'rust-helper', 'target', 'release', executable);
+    const dev = path.join(__dirname, '..', 'go-helper', 'dist', executable);
     if (fs.existsSync(dev)) return dev;
     // electron-builder extraResources layout
     return path.join(process.resourcesPath, executable);
@@ -789,7 +789,7 @@ function setupMediaProtocol() {
 /* ---------------- smoke test (CI/dev): --smoke ----------------
  * Exercises the single-window model: attach a <webview> guest in the
  * shell, inject the overlay, run a download through the guest session
- * (will-download -> Rust store), then write smoke.json to the isolated data directory.
+ * (will-download -> Go store), then write smoke.json to the isolated data directory.
  */
 async function runSmokeTest() {
   const { webContents } = require('electron');

@@ -1,7 +1,7 @@
 {
   "name": "artyplexer",
   "version": "0.1.0",
-  "description": "Lightweight desktop multiplexer for WhatsApp, Telegram and messaging tools — Electron + Rust edition",
+  "description": "Lightweight desktop multiplexer for WhatsApp, Telegram and messaging tools — Electron + Go edition",
   "main": "electron/main.js",
   "author": {
     "name": "Artyplexer",
@@ -11,8 +11,8 @@
   "scripts": {
     "start": "electron .",
     "build-frontend": "npm --prefix frontend run build",
-    "build-rust": "cargo build --release --manifest-path rust-helper/Cargo.toml",
-    "build": "npm run build-frontend && npm run build-rust && npm run build-icon",
+    "build-go": "node scripts/build-go.js",
+    "build": "npm run build-frontend && npm run build-go && npm run build-icon",
     "pack": "npm run build && electron-builder --linux dir",
     "dist": "npm run build && electron-builder --linux deb",
     "smoke": "node scripts/smoke.js",
@@ -45,7 +45,7 @@
       "executableName": "artyplexer",
       "extraResources": [
         {
-          "from": "rust-helper/target/release/artyplexer-media",
+          "from": "go-helper/dist/artyplexer-media",
           "to": "artyplexer-media"
         }
       ]
@@ -63,7 +63,7 @@
       },
       "extraResources": [
         {
-          "from": "rust-helper/target/release/artyplexer-media",
+          "from": "go-helper/dist/artyplexer-media",
           "to": "artyplexer-media"
         }
       ]
@@ -73,7 +73,7 @@
       "executableName": "artyplexer",
       "extraResources": [
         {
-          "from": "rust-helper/target/release/artyplexer-media.exe",
+          "from": "go-helper/dist/artyplexer-media.exe",
           "to": "artyplexer-media.exe"
         }
       ]

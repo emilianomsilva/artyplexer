@@ -40,11 +40,13 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
-      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
       - run: npm ci
       - run: npm --prefix frontend ci
       - run: npm --prefix frontend run check
-      - run: cargo test --manifest-path rust-helper/Cargo.toml
+      - run: go -C go-helper test ./...
       - run: npm run ${{ matrix.script }} -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"

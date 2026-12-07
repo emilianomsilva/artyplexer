@@ -2,7 +2,7 @@ node_modules/
 dist/
 build/
 release/
-target/
+go-helper/dist/
 
 # Local data and tooling
 data/
