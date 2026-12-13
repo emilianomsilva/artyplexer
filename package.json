@@ -1,7 +1,7 @@
 {
   "name": "artyplexer",
   "version": "0.1.0",
-  "description": "Lightweight desktop multiplexer for WhatsApp, Telegram and messaging tools — Electron + Go edition",
+  "description": "Lightweight desktop multiplexer for WhatsApp, Telegram and messaging tools — Electron + TypeScript edition",
   "main": "electron/main.js",
   "author": {
     "name": "Artyplexer",
@@ -10,24 +10,35 @@
   "homepage": "https://github.com/emilianomsilva/artyplexer",
   "scripts": {
     "start": "electron .",
+    "prestart": "npm run build-main",
+    "build-main": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "build-frontend": "npm --prefix frontend run build",
-    "build-go": "node scripts/build-go.js",
-    "build": "npm run build-frontend && npm run build-go && npm run build-icon",
+    "build": "npm run build-icon && npm run build-main && npm run build-frontend",
     "pack": "npm run build && electron-builder --linux dir",
     "dist": "npm run build && electron-builder --linux deb",
     "smoke": "node scripts/smoke.js",
-    "test": "node --test tests/*.test.js && npm run smoke",
+    "presmoke": "npm run build-main",
+    "test:unit": "npm run build-main && node --test tests/*.test.js",
+    "test": "npm run test:unit && npm run smoke",
     "build-icon": "node scripts/make-icon.js",
-    "dist:win": "npm run build && electron-builder --win nsis",
-    "dist:mac": "npm run build && electron-builder --mac dmg"
+    "verify-deb": "node scripts/verify-deb.js",
+    "verify-win": "node scripts/verify-win.js",
+    "dist:win": "npm run build && electron-builder --win nsis"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/node": "^22.20.8",
     "electron": "^45.5.0",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^26.0.0",
+    "pngjs": "^7.0.0",
+    "typescript": "^5.9.3"
   },
   "build": {
     "appId": "com.artyplexer.app",
     "productName": "Artyplexer",
+    "beforePack": "./scripts/before-pack.js",
+    "artifactBuildCompleted": "./scripts/verify-artifacts-hook.js",
     "files": [
       "electron/**/*",
       "frontend/dist/**/*",
@@ -41,42 +52,13 @@
       ],
       "maintainer": "Artyplexer <artyplexer@localhost>",
       "category": "Network;InstantMessaging;Chat",
-      "icon": "build/icon.png",
-      "executableName": "artyplexer",
-      "extraResources": [
-        {
-          "from": "go-helper/dist/artyplexer-media",
-          "to": "artyplexer-media"
-        }
-      ]
+      "icon": "build/icons",
+      "executableName": "artyplexer"
     },
     "icon": "build/icon.png",
-    "mac": {
-      "target": "dmg",
-      "category": "public.app-category.social-networking",
-      "artifactName": "Artyplexer-${version}-mac-${arch}.${ext}",
-      "identity": "-",
-      "hardenedRuntime": false,
-      "extendInfo": {
-        "NSCameraUsageDescription": "Artyplexer uses the camera when you start a video call in a web service.",
-        "NSMicrophoneUsageDescription": "Artyplexer uses the microphone for calls and voice messages in web services."
-      },
-      "extraResources": [
-        {
-          "from": "go-helper/dist/artyplexer-media",
-          "to": "artyplexer-media"
-        }
-      ]
-    },
     "win": {
       "target": "nsis",
-      "executableName": "artyplexer",
-      "extraResources": [
-        {
-          "from": "go-helper/dist/artyplexer-media.exe",
-          "to": "artyplexer-media.exe"
-        }
-      ]
+      "executableName": "artyplexer"
     }
   },
   "desktopName": "artyplexer.desktop"

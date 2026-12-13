@@ -1,10 +1,10 @@
 'use strict';
 /**
- * Artyplexer main process: Electron shell + Go media backend.
+ * Artyplexer main process: Electron shell + in-process TypeScript media backend.
  *
  * - One BrowserWindow per service with isolated session partition
  *   (persist:<id>).
- * - Downloads intercepted via will-download into the Go temp store
+ * - Downloads intercepted via will-download into the media temp store
  *   (7-day retention), with auto-preview for overlay-initiated fetches.
  * - Native tray, notifications, dialogs, single instance.
  * - Svelte control UI talks to main over context-bridged IPC.
@@ -12,8 +12,8 @@
 const { app, BrowserWindow, Tray, Menu, session, Notification, dialog, shell, ipcMain, protocol, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
 const { migrateUserData } = require('./migrate-user-data');
+const { MediaBackend, guessMime } = require('./media-backend');
 
 const APP_NAME = 'Artyplexer';
 app.setName(APP_NAME);
@@ -126,70 +126,21 @@ function saveConfig() {
   } catch (e) { console.error('save config:', e.message); }
 }
 
-/* ---------------- Go media backend (stdio JSON) ---------------- */
-class MediaBackend {
-  constructor() {
-    this.proc = null;
-    this.seq = 0;
-    this.pending = new Map();
-    this.buf = '';
-  }
-  sidecarPath() {
-    const executable = process.platform === 'win32' ? 'artyplexer-media.exe' : 'artyplexer-media';
-    const dev = path.join(__dirname, '..', 'go-helper', 'dist', executable);
-    if (fs.existsSync(dev)) return dev;
-    // electron-builder extraResources layout
-    return path.join(process.resourcesPath, executable);
-  }
-  start() {
-    const bin = this.sidecarPath();
-    console.log('[artyplexer-media] spawning', bin);
-    this.proc = spawn(bin, [], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ARTYPLEXER_DATA_DIR: DATA_DIR } });
-    this.proc.on('error', (err) => console.error('[artyplexer-media] spawn error:', err.message));
-    this.proc.on('exit', (code) => console.error('[artyplexer-media] exited with code', code));
-    this.proc.stdout.setEncoding('utf8');
-    this.proc.stdout.on('data', (chunk) => this.onData(chunk));
-    this.proc.on('exit', (code) => {
-      for (const [, p] of this.pending) p.reject(new Error('media backend exited'));
-      this.pending.clear();
-      this.proc = null;
-    });
-  }
-  onData(chunk) {
-    this.buf += chunk;
-    let idx;
-    while ((idx = this.buf.indexOf('\n')) >= 0) {
-      const line = this.buf.slice(0, idx).trim();
-      this.buf = this.buf.slice(idx + 1);
-      if (!line) continue;
-      let msg;
-      try { msg = JSON.parse(line); } catch { continue; }
-      const p = this.pending.get(msg.id);
-      if (!p) continue;
-      this.pending.delete(msg.id);
-      if (msg.ok) p.resolve(msg);
-      else p.reject(new Error(msg.error || 'backend error'));
-    }
-  }
-  request(op, params = {}) {
-    if (!this.proc) return Promise.reject(new Error('media backend not running'));
-    const id = ++this.seq;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.proc.stdin.write(JSON.stringify({ id, op, ...params }) + '\n');
-    });
-  }
-  stage(f) { return this.request('stage', f); }
-  complete(f) { return this.request('complete', f); }
-  list() { return this.request('list'); }
-  open(dir) { return this.request('open', { dir }); }
-  save(dir, target, overwrite = false) { return this.request('save', { dir, target: target || '', overwrite: !!overwrite }); }
-  stop() {
-    if (!this.proc) return;
-    try { this.proc.stdin.write(JSON.stringify({ id: ++this.seq, op: 'shutdown' }) + '\n'); } catch {}
-  }
+/* ---------------- Media backend (TypeScript, in-process) ---------------- */
+// Replaces the former Go sidecar; see electron-src/media-backend.ts.
+// Instantiated in app.whenReady() below, once DATA_DIR is settled.
+let media = null;
+
+function createMediaBackend() {
+  return new MediaBackend({
+    root: path.join(DATA_DIR, 'media-downloads'),
+    defaultDownloadDir: () => downloadDir(),
+    openFile: async (p) => {
+      const err = await shell.openPath(p);
+      if (err) throw new Error(err);
+    },
+  });
 }
-const media = new MediaBackend();
 
 /* ---------------- state ---------------- */
 const serviceWins = new Map(); // id -> true (attached guests)
@@ -215,8 +166,7 @@ function servicesSnapshot() {
 }
 async function mediaSnapshot() {
   try {
-    const r = await media.list();
-    return r.entries || [];
+    return await media.list();
   } catch { return []; }
 }
 function totalUnread() {
@@ -383,17 +333,6 @@ function setUnread(id, n) {
 // Correlates the next will-download with its trigger (overlay sets the flag).
 let nextDownloadMeta = null;
 
-function guessMime(filename) {
-  const ext = (filename.split('.').pop() || '').toLowerCase();
-  const map = {
-    mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm',
-    ogv: 'video/ogg', ogg: 'video/ogg', mkv: 'video/x-matroska',
-    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
-    gif: 'image/gif', webp: 'image/webp',
-  };
-  return map[ext] || 'application/octet-stream';
-}
-
 function uniqueTarget(target) {
   if (!fs.existsSync(target)) return target;
   const dir = path.dirname(target);
@@ -456,36 +395,44 @@ function attachDownloader(ses, partitionId) {
       saveDirect(item, suggested);
       return;
     }
-    media.stage({ filename: suggested, service: serviceName, mime }).then((st) => {
+    // Register `done` synchronously and set the save path as soon as staging
+    // resolves (staging itself is synchronous internally): instant downloads
+    // (data: URLs, tiny images) can finish before an async round-trip returns.
+    let stageError = null;
+    const staged = media.stage({ filename: suggested, service: serviceName, mime });
+    staged.then((st) => {
       item.setSavePath(st.path);
-      item.on('updated', () => {});
-      item.once('done', async (_e, state) => {
-        if (state !== 'completed') {
-          console.error('[artyplexer-media] download not completed:', suggested, state);
-          emitAll('media-error', { file: suggested, reason: state });
-          if (!store.settings.global_dnd) {
-            new Notification({ title: tr().dlFailedTitle, body: `${suggested}: ${state}` }).show();
-          }
-          return;
-        }
-        try {
-          const done = await media.complete({ dir: st.dir, filename: suggested, service: serviceName, mime });
-          const entries = await mediaSnapshot();
-          emitAll('media-added', entries);
-          if (store.settings.notify_download_complete && !store.settings.global_dnd) {
-            new Notification({ title: tr().dlCompleteTitle, body: tr().dlTempBody(done.entry.filename) }).show();
-          }
-          if (meta?.autoPreview && done.entry.is_video) {
-            emitAll('open-preview', { directory: done.entry.directory });
-          }
-        } catch (err) {
-          emitAll('media-error', { file: suggested, reason: String(err.message || err) });
-        }
-      });
     }).catch((err) => {
-      console.error('[artyplexer-media] stage failed:', err && err.message);
+      stageError = err;
+      console.error('[media] stage failed:', err && err.message);
       item.cancel();
       emitAll('media-error', { file: suggested, reason: String(err.message || err) });
+    });
+    item.on('updated', () => {});
+    item.once('done', async (_e, state) => {
+      if (state !== 'completed') {
+        if (stageError) return; // already reported by the stage catch above
+        console.error('[media] download not completed:', suggested, state);
+        emitAll('media-error', { file: suggested, reason: state });
+        if (!store.settings.global_dnd) {
+          new Notification({ title: tr().dlFailedTitle, body: `${suggested}: ${state}` }).show();
+        }
+        return;
+      }
+      try {
+        const st = await staged;
+        const done = await media.complete({ dir: st.dir, filename: suggested, service: serviceName, mime });
+        const entries = await mediaSnapshot();
+        emitAll('media-added', entries);
+        if (store.settings.notify_download_complete && !store.settings.global_dnd) {
+          new Notification({ title: tr().dlCompleteTitle, body: tr().dlTempBody(done.filename) }).show();
+        }
+        if (meta?.autoPreview && done.is_video) {
+          emitAll('open-preview', { directory: done.directory });
+        }
+      } catch (err) {
+        emitAll('media-error', { file: suggested, reason: String(err.message || err) });
+      }
     });
   });
 }
@@ -637,7 +584,10 @@ function setupIPC() {
     return true;
   });
   ipcMain.on('service:title', (e, { unread }) => setUnread(guestServiceId(e.sender), unread || 0));
-  ipcMain.handle('media:open', async (_e, dir) => media.open(dir));
+  ipcMain.handle('media:open', async (_e, dir) => {
+    await media.open(dir);
+    return true;
+  });
   ipcMain.handle('media:save', async (_e, dir) => {
     const entries = await mediaSnapshot();
     const m = entries.find((x) => x.directory === dir);
@@ -664,9 +614,9 @@ function setupIPC() {
         overwrite = true;
       }
     }
-    const r = await media.save(dir, target, overwrite);
-    emitAll('media-saved', { path: r.path });
-    return r;
+    const savedPath = await media.save(dir, target, overwrite);
+    emitAll('media-saved', { path: savedPath });
+    return { path: savedPath };
   });
   ipcMain.handle('dialog:open-dir', async (_e, current) => {
     if (!shellWin) return null;
@@ -756,9 +706,9 @@ function setupIPC() {
       const entries = await mediaSnapshot();
       emitAll('media-added', entries);
       if (store.settings.notify_download_complete && !store.settings.global_dnd) {
-        new Notification({ title: tr().dlCompleteTitle, body: tr().dlTempBody(done.entry.filename) }).show();
+        new Notification({ title: tr().dlCompleteTitle, body: tr().dlTempBody(done.filename) }).show();
       }
-      if (done.entry.is_video) emitAll('open-preview', { directory: done.entry.directory });
+      if (done.is_video) emitAll('open-preview', { directory: done.directory });
     } catch (err) {
       emitAll('media-error', { file: filename, reason: String((err && err.message) || err) });
     }
@@ -789,7 +739,7 @@ function setupMediaProtocol() {
 /* ---------------- smoke test (CI/dev): --smoke ----------------
  * Exercises the single-window model: attach a <webview> guest in the
  * shell, inject the overlay, run a download through the guest session
- * (will-download -> Go store), then write smoke.json to the isolated data directory.
+ * (will-download -> media store), then write smoke.json to the isolated data directory.
  */
 async function runSmokeTest() {
   const { webContents } = require('electron');
@@ -881,7 +831,7 @@ if (!gotLock) {
   });
   app.whenReady().then(async () => {
     loadConfig();
-    media.start();
+    media = createMediaBackend();
     setupIPC();
     setupTray();
     setupMediaProtocol();
@@ -900,6 +850,5 @@ if (!gotLock) {
   });
   app.on('before-quit', () => {
     quitting = true;
-    try { media.stop(); } catch {}
   });
 }

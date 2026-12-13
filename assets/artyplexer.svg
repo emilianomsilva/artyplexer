@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="25.37" y1="34.121" x2="459.475" y2="298.9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe953"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <title>gemini-svg.svg</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M115.692 0 L396.308 0 C460.203 0 512 51.797 512 115.692 L512 396.308 C512 460.203 460.203 512 396.308 512 L115.692 512 C51.797 512 0 460.203 0 396.308 L0 115.692 C0 51.797 51.797 0 115.692 0 Z" fill="#00bcb5"/>
+    <polygon points="256,27.643 486.63,144.251 256,260.859 25.37,144.251" fill="url(#linear-gradient-1)"/>
+    <polygon points="256,89.186 365.824,144.251 256,199.316 146.176,144.251" fill="#0f172a" opacity="0.22"/>
+    <polygon points="25.37,144.251 256,260.859 256,484.357 25.37,367.749" fill="#1b1464" stroke="#334155" stroke-width="2"/>
+    <ellipse cx="76.621" cy="209.033" rx="10.982" ry="9.717" fill="#f43f5e"/>
+    <ellipse cx="113.229" cy="228.468" rx="10.982" ry="9.717" fill="#facc15"/>
+    <ellipse cx="149.837" cy="247.902" rx="10.982" ry="9.717" fill="#22c55e"/>
+    <polygon points="69.3,280.293 212.071,353.173 212.071,401.76 69.3,328.88" fill="#38bdf8" opacity="0.85"/>
+    <polygon points="256,260.859 486.63,144.251 486.63,367.749 256,484.357" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+    <polygon points="303.59,280.293 439.04,210.653 439.04,256 303.59,325.641" fill="#a855f7" opacity="0.85"/>
+    <polygon points="303.59,351.554 380.467,312.684 380.467,358.032 303.59,396.901" fill="#64748b"/>
+    <polygon points="398.771,302.967 439.04,281.913 439.04,327.26 398.771,348.314" fill="#ffe953"/>
+  </g>
+</svg>
