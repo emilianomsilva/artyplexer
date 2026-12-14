@@ -1,6 +1,6 @@
 {
   "name": "artyplexer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lightweight desktop multiplexer for WhatsApp, Telegram and messaging tools — Electron + TypeScript edition",
   "main": "electron/main.js",
   "author": {
