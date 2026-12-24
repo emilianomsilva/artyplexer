@@ -8,6 +8,7 @@
     dialogs,
     askConfirm,
     flash,
+    hasPassword,
   } from '../lib/store';
   import type { ServiceConfig } from '../lib/electron';
   import { api } from '../lib/api';
@@ -66,6 +67,14 @@
 
   function toggleDownloads(): void {
     dialogs.update((d) => ({ ...d, downloads: !d.downloads }));
+  }
+
+  async function lockNow(): Promise<void> {
+    try {
+      await api.lockNow();
+    } catch (e) {
+      flash((e as Error).message, 4500, 'error');
+    }
   }
 
   function openQuickSwitcher(): void {
@@ -384,6 +393,18 @@
   >
     {@html uiIcon($settings.global_dnd ? 'bell-slash' : 'bell', mutedTone)}
   </button>
+
+  {#if $hasPassword}
+    <button
+      type="button"
+      class="bottombtn"
+      title={$t.lockNowTitle}
+      aria-label={$t.lockNowTitle}
+      on:click={lockNow}
+    >
+      {@html uiIcon('lock', mutedTone)}
+    </button>
+  {/if}
 
   <button
     type="button"

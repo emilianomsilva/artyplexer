@@ -18,12 +18,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
   show_navigation_bar: false,
   auto_hibernate: false,
   hibernate_minutes: 15,
+  auto_lock_enabled: false,
+  auto_lock_minutes: 5,
 };
 
 export const services: Writable<ServiceConfig[]> = writable([]);
 export const settings: Writable<AppSettings> = writable({ ...DEFAULT_SETTINGS });
 export const media: Writable<MediaEntry[]> = writable([]);
 export const activeServiceId: Writable<string | null> = writable(null);
+/** Optional password lock: hasPassword=false means locking is fully off. */
+export const hasPassword: Writable<boolean> = writable(false);
+export const locked: Writable<boolean> = writable(false);
+/** Directory of the most recently downloaded media file (highlighted in the panel). */
+export const lastDownloadedDirectory: Writable<string | null> = writable(null);
 
 export interface ToastItem {
   id: number;

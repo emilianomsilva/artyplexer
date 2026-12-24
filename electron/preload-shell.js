@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openDirDialog: (current) => ipcRenderer.invoke('dialog:open-dir', current),
   setTitle: (title) => ipcRenderer.invoke('shell:set-title', title),
   setActive: (id) => ipcRenderer.invoke('service:set-active', id),
+  lockStatus: () => ipcRenderer.invoke('lock:status'),
+  setPassword: (payload) => ipcRenderer.invoke('lock:set', payload),
+  verifyPassword: (password) => ipcRenderer.invoke('lock:verify', password),
+  lockNow: () => ipcRenderer.invoke('lock:now'),
   quitApp: () => ipcRenderer.invoke('app:quit'),
   onEvent: (cb) => {
     const fn = (_e, msg) => cb(msg);

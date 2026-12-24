@@ -2,9 +2,11 @@
 import type {
   AppSettings,
   BusMessage,
+  LockStatus,
   MediaEntry,
   ServiceConfig,
   StateSnapshot,
+  VerifyResult,
 } from './electron';
 
 const e = window.electronAPI;
@@ -41,10 +43,15 @@ export const api = {
   openDirDialog: (current: string): Promise<string | null> => req(e.openDirDialog(current)),
   setTitle: (title: string): Promise<void> => req(e.setTitle(title)),
   setActive: (id: string): Promise<void> => req(e.setActive(id)),
+  lockStatus: (): Promise<LockStatus> => req(e.lockStatus()),
+  setPassword: (payload: { currentPassword: string; newPassword: string }): Promise<LockStatus> =>
+    req(e.setPassword(payload)),
+  verifyPassword: (password: string): Promise<VerifyResult> => req(e.verifyPassword(password)),
+  lockNow: (): Promise<LockStatus> => req(e.lockNow()),
   quit: (): Promise<void> => req(e.quitApp()),
   mediaUrl: (dir: string, file: string): string =>
     `media://${encodeURIComponent(dir)}/${encodeURIComponent(file)}`,
   onEvent: (cb: (msg: BusMessage) => void): (() => void) => e.onEvent(cb),
 };
 
-export type { MediaEntry, ServiceConfig, AppSettings, StateSnapshot };
+export type { MediaEntry, ServiceConfig, AppSettings, StateSnapshot, LockStatus, VerifyResult };

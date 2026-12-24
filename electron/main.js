@@ -9,10 +9,11 @@
  * - Native tray, notifications, dialogs, single instance.
  * - Svelte control UI talks to main over context-bridged IPC.
  */
-const { app, BrowserWindow, Tray, Menu, session, Notification, dialog, shell, ipcMain, protocol, net } = require('electron');
+const { app, BrowserWindow, Tray, Menu, session, Notification, dialog, shell, ipcMain, protocol, net, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { migrateUserData } = require('./migrate-user-data');
+const { hashPassword, verifyPassword, isValidLockRecord } = require('./lock');
 const { MediaBackend, guessMime } = require('./media-backend');
 
 const APP_NAME = 'Artyplexer';
@@ -52,6 +53,7 @@ function defaultSettings() {
     always_ask_download: false, notify_download_complete: true,
     language: 'en-US', show_navigation_bar: false,
     auto_hibernate: false, hibernate_minutes: 15,
+    auto_lock_enabled: false, auto_lock_minutes: 5,
   };
 }
 
@@ -76,7 +78,11 @@ const MAIN_I18N = {
     trayDisableDnd: 'Disable Do Not Disturb',
     trayEnableDnd: 'Enable Do Not Disturb',
     traySettings: 'Settings...',
+    trayLock: 'Lock Artyplexer',
     trayQuit: 'Quit Artyplexer',
+    locked: 'Artyplexer is locked.',
+    currentPwWrong: 'Current password is incorrect.',
+    pwTooShort: 'Password must be at least 6 characters long.',
   },
   'pt-BR': {
     unreadTray: (n) => `Artyplexer (${n} não lidas)`,
@@ -98,7 +104,11 @@ const MAIN_I18N = {
     trayDisableDnd: 'Desativar Não Perturbe',
     trayEnableDnd: 'Ativar Não Perturbe',
     traySettings: 'Configurações...',
+    trayLock: 'Bloquear Artyplexer',
     trayQuit: 'Sair do Artyplexer',
+    locked: 'O Artyplexer está bloqueado.',
+    currentPwWrong: 'A senha atual está incorreta.',
+    pwTooShort: 'A senha deve ter pelo menos 6 caracteres.',
   },
 };
 function tr() {
@@ -107,7 +117,9 @@ function tr() {
 }
 
 /* ---------------- config ---------------- */
-let store = { services: defaultServices(), settings: defaultSettings() };
+// `lock` (salt/hash) is a sibling of `settings`, never part of it: settings
+// are broadcast to the renderer, the password record must never be.
+let store = { services: defaultServices(), settings: defaultSettings(), lock: { salt: '', hash: '' } };
 function loadConfig() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -115,6 +127,7 @@ function loadConfig() {
     const data = JSON.parse(raw);
     if (Array.isArray(data.services)) store.services = data.services;
     store.settings = { ...defaultSettings(), ...(data.settings || {}) };
+    if (isValidLockRecord(data.lock)) store.lock = { salt: data.lock.salt, hash: data.lock.hash };
   } catch {
     saveConfig();
   }
@@ -152,6 +165,62 @@ let shellWin = null;
 let trayObj = null;
 let quitting = false;
 let activeServiceId = '';
+
+/* ---------------- app lock (optional password) ---------------- */
+let appLocked = false;
+let lockFailures = 0;
+let lockRetryAt = 0;
+function hasPassword() { return isValidLockRecord(store.lock); }
+function isLocked() { return appLocked && hasPassword(); }
+function lockStatusPayload(extra) {
+  return { hasPassword: hasPassword(), locked: isLocked(), ...(extra || {}) };
+}
+function setLocked(next) {
+  const value = Boolean(next) && hasPassword();
+  if (appLocked === value) return;
+  appLocked = value;
+  emitAll('lock-changed', lockStatusPayload());
+  rebuildTrayMenu();
+}
+function lockApp() { setLocked(true); }
+function tryUnlock(password) {
+  if (!hasPassword()) { setLocked(false); return { ok: true }; }
+  const now = Date.now();
+  if (now < lockRetryAt) return { ok: false, retryAfterMs: lockRetryAt - now };
+  if (verifyPassword(password, store.lock)) {
+    lockFailures = 0;
+    setLocked(false);
+    return { ok: true };
+  }
+  lockFailures += 1;
+  if (lockFailures >= 5) {
+    lockFailures = 0;
+    lockRetryAt = now + 5000;
+    return { ok: false, retryAfterMs: 5000 };
+  }
+  return { ok: false };
+}
+
+/* ---------------- external links ---------------- */
+// Indirection so the smoke test can count opens instead of launching a browser.
+let externalOpener = (url) => shell.openExternal(url);
+const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+function openExternalSafe(url) {
+  if (typeof url !== 'string' || !url) return false;
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  if (!EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+    console.warn('[external] blocked non-web url:', parsed.protocol);
+    return false;
+  }
+  // Deny the in-app window; hand the link to the OS default browser/app.
+  Promise.resolve(externalOpener(url)).catch((e) => console.error('[external] open failed:', e.message));
+  return true;
+}
+function denyWindowOpen({ url }) {
+  openExternalSafe(url);
+  return { action: 'deny' };
+}
 let OVERLAY_SRC = '';
 try {
   OVERLAY_SRC = fs.readFileSync(path.join(__dirname, 'overlay.js'), 'utf8');
@@ -231,13 +300,16 @@ function createShell() {
   shellWin.loadFile(shellPath());
   // Map guest webContents -> service for IPC arriving from <webview> guests.
   shellWin.webContents.on('did-attach-webview', (_e, wc) => {
+    // window.open / target=_blank inside a service goes to the OS default
+    // browser instead of spawning a Chromium popup window.
+    wc.setWindowOpenHandler(denyWindowOpen);
     const sid = servicePartitions.get(wc.session);
     wc.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
       const key = input.key.toLowerCase();
       const modifier = input.control || input.meta;
       const shortcut = input.key === 'F11' || (modifier && !input.alt &&
-        (input.shift ? key === 'b' : /^[1-9kjnr,]$/.test(key)));
+        (input.shift ? (key === 'b' || key === 'l') : /^[1-9kjnr,]$/.test(key)));
       if (!shortcut) return;
       event.preventDefault();
       if (!input.isAutoRepeat) {
@@ -254,6 +326,12 @@ function createShell() {
       wc.on('destroyed', () => guestService.delete(wc.id));
     }
   });
+  // The shell itself never opens in-app windows for external links.
+  shellWin.webContents.setWindowOpenHandler(denyWindowOpen);
+  // Re-lock whenever the window leaves view (tray hide / minimize), so
+  // restoring it from the tray always asks for the password again.
+  shellWin.on('hide', () => lockApp());
+  shellWin.on('minimize', () => lockApp());
   shellWin.on('close', (e) => {
     saveWindowState();
     if (store.settings.minimize_to_tray && !quitting) {
@@ -368,7 +446,7 @@ function saveDirect(item, suggested) {
   };
   pick().then(() => {
     item.once('done', (_e, state) => {
-      if (state === 'completed' && store.settings.notify_download_complete && !store.settings.global_dnd) {
+      if (state === 'completed' && store.settings.notify_download_complete && !store.settings.global_dnd && !isLocked()) {
         new Notification({ title: tr().dlCompleteTitle, body: tr().dlSavedIn(item.getFilename(), path.dirname(item.getSavePath())) }).show();
       } else if (state !== 'completed' && !store.settings.global_dnd) {
         new Notification({ title: tr().dlFailedTitle, body: `${suggested}: ${item.getInterruptReason?.() || state}` }).show();
@@ -424,7 +502,7 @@ function attachDownloader(ses, partitionId) {
         const done = await media.complete({ dir: st.dir, filename: suggested, service: serviceName, mime });
         const entries = await mediaSnapshot();
         emitAll('media-added', entries);
-        if (store.settings.notify_download_complete && !store.settings.global_dnd) {
+        if (store.settings.notify_download_complete && !store.settings.global_dnd && !isLocked()) {
           new Notification({ title: tr().dlCompleteTitle, body: tr().dlTempBody(done.filename) }).show();
         }
         if (meta?.autoPreview && done.is_video) {
@@ -461,7 +539,7 @@ function rebuildTrayMenu() {
       label: `${mark}${svc.name}${unread}`,
       click: () => {
         if (shellWin) { shellWin.show(); shellWin.focus(); }
-        emitAll('activate-service', { id: svc.id });
+        if (!isLocked()) emitAll('activate-service', { id: svc.id });
       },
     });
   }
@@ -476,10 +554,18 @@ function rebuildTrayMenu() {
       emitAll('settings-changed', store.settings);
     },
   });
+  if (hasPassword()) {
+    items.push({
+      label: tr().trayLock, click: () => {
+        lockApp();
+        if (shellWin) { shellWin.show(); shellWin.focus(); }
+      },
+    });
+  }
   items.push({
     label: tr().traySettings, click: () => {
       if (shellWin) { shellWin.show(); shellWin.focus(); }
-      emitAll('open-settings', {});
+      if (!isLocked()) emitAll('open-settings', {});
     },
   });
   items.push({ type: 'separator' });
@@ -497,25 +583,77 @@ function toggleShell() {
 
 /* ---------------- IPC (Svelte shell) ---------------- */
 function setupIPC() {
-  ipcMain.handle('state:get', async () => ({
-    services: servicesSnapshot(), settings: store.settings, media: await mediaSnapshot(),
-  }));
+  const assertUnlocked = () => { if (isLocked()) throw new Error(tr().locked); };
+  ipcMain.handle('state:get', async () => {
+    if (isLocked()) {
+      // While locked the renderer only needs enough to show the lock screen.
+      return { services: [], settings: store.settings, media: [], ...lockStatusPayload() };
+    }
+    return {
+      services: servicesSnapshot(), settings: store.settings, media: await mediaSnapshot(), ...lockStatusPayload(),
+    };
+  });
+  ipcMain.handle('lock:status', async () => lockStatusPayload());
+  ipcMain.handle('lock:verify', async (_e, password) => {
+    const r = tryUnlock(typeof password === 'string' ? password : '');
+    return lockStatusPayload(r);
+  });
+  ipcMain.handle('lock:now', async () => { lockApp(); return lockStatusPayload(); });
+  ipcMain.handle('lock:set', async (_e, payload) => {
+    const currentPassword = typeof payload?.currentPassword === 'string' ? payload.currentPassword : '';
+    const newPassword = typeof payload?.newPassword === 'string' ? payload.newPassword : '';
+    if (hasPassword() && !verifyPassword(currentPassword, store.lock)) {
+      throw new Error(tr().currentPwWrong);
+    }
+    if (!newPassword) {
+      // Removing the password turns the lock off entirely.
+      store.lock = { salt: '', hash: '' };
+      lockFailures = 0;
+      lockRetryAt = 0;
+    } else {
+      try {
+        store.lock = hashPassword(newPassword);
+      } catch {
+        throw new Error(tr().pwTooShort);
+      }
+    }
+    setLocked(false);
+    appLocked = false;
+    saveConfig();
+    rebuildTrayMenu();
+    emitAll('lock-changed', lockStatusPayload());
+    return lockStatusPayload();
+  });
   ipcMain.handle('settings:save', async (_e, s) => {
+    assertUnlocked();
     store.settings = {
       ...defaultSettings(),
       ...s,
       last_active_service_id: store.settings.last_active_service_id,
     };
+    // Password material must never round-trip through renderer-held settings.
+    delete store.settings.password;
+    delete store.settings.lock;
+    delete store.settings.hash;
+    delete store.settings.salt;
+    delete store.settings.has_password;
+    delete store.settings.hasPassword;
     const minutes = Number(store.settings.hibernate_minutes);
     store.settings.hibernate_minutes = Number.isFinite(minutes) && minutes >= 1
       ? Math.min(1440, Math.floor(minutes))
       : defaultSettings().hibernate_minutes;
+    store.settings.auto_lock_enabled = Boolean(store.settings.auto_lock_enabled);
+    const lockMinutes = Number(store.settings.auto_lock_minutes);
+    store.settings.auto_lock_minutes = Number.isFinite(lockMinutes) && lockMinutes >= 1
+      ? Math.min(1440, Math.floor(lockMinutes))
+      : defaultSettings().auto_lock_minutes;
     saveWindowState();
     rebuildTrayMenu();
     emitAll('settings-changed', store.settings);
     return store.settings;
   });
   ipcMain.handle('services:add', async (_e, s) => {
+    assertUnlocked();
     if (!s.id) s.id = 'svc_' + Date.now().toString(36);
     store.services.push({ enabled: true, notifications_enabled: true, muted: false, user_agent: DEFAULT_UA, icon_type: 'generic', custom_color: '#3b82f6', ...s });
     saveConfig();
@@ -524,6 +662,7 @@ function setupIPC() {
     return s;
   });
   ipcMain.handle('services:update', async (_e, s) => {
+    assertUnlocked();
     const i = store.services.findIndex((x) => x.id === s.id);
     if (i >= 0) { store.services[i] = { ...store.services[i], ...s, id: store.services[i].id }; }
     saveConfig();
@@ -532,6 +671,7 @@ function setupIPC() {
     return s;
   });
   ipcMain.handle('services:delete', async (_e, id) => {
+    assertUnlocked();
     store.services = store.services.filter((x) => x.id !== id);
     saveConfig();
     try {
@@ -544,6 +684,7 @@ function setupIPC() {
     return true;
   });
   ipcMain.handle('services:reorder', async (_e, ids) => {
+    assertUnlocked();
     if (Array.isArray(ids)) {
       const byId = new Map(store.services.map((s) => [s.id, s]));
       const next = [];
@@ -562,6 +703,7 @@ function setupIPC() {
     return servicesSnapshot();
   });
   ipcMain.handle('webview:attach', async (_e, id) => {
+    assertUnlocked();
     const ses = serviceSession(id);
     const service = store.services.find((entry) => entry.id === id);
     if (service && URL.canParse(service.url) && new URL(service.url).origin === 'https://web.whatsapp.com') {
@@ -580,15 +722,17 @@ function setupIPC() {
   });
   ipcMain.handle('service:overlay-src', async () => OVERLAY_SRC);
   ipcMain.handle('shell:open-external', async (_e, url) => {
-    await shell.openExternal(url);
-    return true;
+    assertUnlocked();
+    return openExternalSafe(url);
   });
   ipcMain.on('service:title', (e, { unread }) => setUnread(guestServiceId(e.sender), unread || 0));
   ipcMain.handle('media:open', async (_e, dir) => {
+    assertUnlocked();
     await media.open(dir);
     return true;
   });
   ipcMain.handle('media:save', async (_e, dir) => {
+    assertUnlocked();
     const entries = await mediaSnapshot();
     const m = entries.find((x) => x.directory === dir);
     let target = '';
@@ -619,6 +763,7 @@ function setupIPC() {
     return { path: savedPath };
   });
   ipcMain.handle('dialog:open-dir', async (_e, current) => {
+    assertUnlocked();
     if (!shellWin) return null;
     const r = await dialog.showOpenDialog(shellWin, {
       title: tr().selectDlDir,
@@ -628,6 +773,7 @@ function setupIPC() {
     return r.canceled ? null : r.filePaths[0];
   });
   ipcMain.handle('service:fetch-icon', async (_e, rawUrl) => {
+    assertUnlocked();
     // Try Google s2 favicons, then /favicon.ico.
     let url = (rawUrl || '').trim();
     if (!url || url === 'https://') throw new Error(tr().invalidUrl);
@@ -659,6 +805,7 @@ function setupIPC() {
     throw new Error(tr().iconFetchFailed);
   });
   ipcMain.handle('service:clear-data', async (_e, id) => {
+    assertUnlocked();
     try {
       await serviceSession(id).clearStorageData();
     } catch (err) {
@@ -667,10 +814,12 @@ function setupIPC() {
     return true;
   });
   ipcMain.handle('shell:set-title', async (_e, title) => {
+    assertUnlocked();
     if (shellWin && !shellWin.isDestroyed()) shellWin.setTitle(title);
     return true;
   });
   ipcMain.handle('service:set-active', async (_e, id) => {
+    assertUnlocked();
     activeServiceId = id || '';
     if (store.settings.last_active_service_id !== activeServiceId) {
       store.settings.last_active_service_id = activeServiceId;
@@ -683,18 +832,21 @@ function setupIPC() {
   // Guest <webview> -> main (via preload-service). The sender IS the guest
   // contents, so the service is resolved through the attach map.
   ipcMain.on('service:notify', (e, { title, body }) => {
+    if (isLocked()) return;
     const serviceId = guestServiceId(e.sender);
     const svc = store.services.find((s) => s.id === serviceId);
     if (!svc || store.settings.global_dnd || !svc.notifications_enabled || svc.muted) return;
     new Notification({ title: title || svc.name, body: body || '' }).show();
   });
   ipcMain.on('service:download-video', (e, { url }) => {
+    if (isLocked()) return;
     const serviceId = guestServiceId(e.sender);
     if (!serviceId) return;
     nextDownloadMeta = { serviceId, autoPreview: true };
     e.sender.downloadURL(url);
   });
   ipcMain.on('service:upload-video', async (e, { filename, mime, dataB64 }) => {
+    if (isLocked()) return;
     // Overlay recovered the bytes from the page cache: stage, write, complete.
     const serviceId = guestServiceId(e.sender);
     const svc = store.services.find((s) => s.id === serviceId);
@@ -705,7 +857,7 @@ function setupIPC() {
       const done = await media.complete({ dir: st.dir, filename, service: serviceName, mime });
       const entries = await mediaSnapshot();
       emitAll('media-added', entries);
-      if (store.settings.notify_download_complete && !store.settings.global_dnd) {
+      if (store.settings.notify_download_complete && !store.settings.global_dnd && !isLocked()) {
         new Notification({ title: tr().dlCompleteTitle, body: tr().dlTempBody(done.filename) }).show();
       }
       if (done.is_video) emitAll('open-preview', { directory: done.directory });
@@ -714,6 +866,7 @@ function setupIPC() {
     }
   });
   ipcMain.on('service:notice', (_e, { text }) => {
+    if (isLocked()) return;
     if (shellWin && !shellWin.isDestroyed()) shellWin.webContents.send('artyplexer:event', { type: 'media-notice', payload: { text } });
     // Also surface as tray tooltip flash? Keep to shell feedback.
   });
@@ -764,6 +917,7 @@ async function runSmokeTest() {
     await shellWin.webContents.executeJavaScript(`(() => {
       const wv = document.createElement('webview');
       wv.setAttribute('partition', 'persist:artyplexer-smoke');
+      wv.setAttribute('allowpopups', '');
       wv.setAttribute('src', 'data:text/html,<html><body><h1>smoke</h1></body></html>');
       wv.style.cssText = 'width:10px;height:10px;position:fixed;left:-100px;top:-100px;';
       document.body.appendChild(wv);
@@ -797,6 +951,22 @@ async function runSmokeTest() {
       directHit = files.some((f) => f.startsWith('download'));
     } catch {}
     step('direct-download', directHit, {});
+    // window.open in a guest must be denied in-app and routed externally.
+    const externalCalls = [];
+    externalOpener = async (url) => { externalCalls.push(url); };
+    try { await wc.executeJavaScript("window.open('https://example.com/', '_blank'); 'opened'", true); } catch {}
+    await sleep(800);
+    step('window-open-external', externalCalls.includes('https://example.com/') && BrowserWindow.getAllWindows().length === 1, { externalCalls });
+    externalOpener = (url) => shell.openExternal(url);
+    // Optional lock: set a password in-process, verify gating, then clear it.
+    store.lock = hashPassword('smoke-password');
+    setLocked(true);
+    step('lock-blocks', isLocked() && tryUnlock('wrong-password').ok === false && isLocked(), {});
+    step('lock-unlock', tryUnlock('smoke-password').ok === true && !isLocked(), {});
+    store.lock = { salt: '', hash: '' };
+    appLocked = false;
+    saveConfig();
+    await sleep(500);
     step('shell-alive', !!(shellWin && !shellWin.isDestroyed()));
     result.ok = result.steps.every((s) => s.ok);
   } catch (err) {
@@ -831,6 +1001,10 @@ if (!gotLock) {
   });
   app.whenReady().then(async () => {
     loadConfig();
+    // Optional lock: starts locked only when a password has been set.
+    appLocked = hasPassword();
+    powerMonitor.on('lock-screen', () => lockApp());
+    powerMonitor.on('suspend', () => lockApp());
     media = createMediaBackend();
     setupIPC();
     setupTray();

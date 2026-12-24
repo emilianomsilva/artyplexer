@@ -9,15 +9,18 @@
   import QuickSwitcher from './components/QuickSwitcher.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ToastHost from './components/ToastHost.svelte';
+  import LockScreen from './components/LockScreen.svelte';
   import { t } from './lib/i18n';
   import { onMount } from 'svelte';
   import { api } from './lib/api';
   import type { AppSettings, BusMessage, MediaEntry, ServiceConfig } from './lib/electron';
   import { applyTheme } from './lib/theme';
-  import { services, settings, media, activeServiceId, dialogs, flash, DEFAULT_SETTINGS } from './lib/store';
+  import { services, settings, media, activeServiceId, dialogs, flash, DEFAULT_SETTINGS, locked, hasPassword, lastDownloadedDirectory, guestRuntime } from './lib/store';
   import { reloadGuest, wakeGuest } from './lib/guests';
 
   $: document.documentElement.lang = $settings.language;
+
+  let lastActivityAt = Date.now();
 
   function castServices(v: unknown): ServiceConfig[] {
     return Array.isArray(v) ? (v as ServiceConfig[]) : [];
@@ -32,6 +35,10 @@
   async function reload(): Promise<void> {
     try {
       const st = await api.state();
+      // Lock state first: while locked, services/media stay empty and the
+      // lock screen replaces the shell (guests never mount).
+      hasPassword.set(Boolean(st.hasPassword));
+      locked.set(Boolean(st.locked));
       services.set(st.services || []);
       settings.set({ ...DEFAULT_SETTINGS, ...st.settings });
       media.set(st.media || []);
@@ -54,7 +61,20 @@
       onKey(new KeyboardEvent('keydown', msg.payload as KeyboardEventInit));
       return;
     }
-    const payload = msg.payload as { directory?: string; path?: string; text?: string; file?: string; reason?: string; id?: string };
+    const payload = msg.payload as { directory?: string; path?: string; text?: string; file?: string; reason?: string; id?: string; locked?: boolean; hasPassword?: boolean };
+    if (msg.type === 'lock-changed') {
+      hasPassword.set(Boolean(payload.hasPassword));
+      const nextLocked = Boolean(payload.locked);
+      locked.set(nextLocked);
+      if (nextLocked) {
+        dialogs.set({ settings: false, downloads: false, quickSwitcher: false, service: null, video: null, confirm: null });
+      } else {
+        lastActivityAt = Date.now();
+        void reload();
+      }
+      return;
+    }
+    if ($locked && msg.type !== 'media-added') return;
     if (msg.type === 'service-status') {
       services.set(castServices(msg.payload));
     } else if (msg.type === 'services-changed') {
@@ -70,8 +90,18 @@
         applyTheme(s.theme_mode || 'system');
       }
     } else if (msg.type === 'media-added') {
-      media.set(castMedia(msg.payload));
-      dialogs.update((d) => ({ ...d, downloads: true }));
+      const next = castMedia(msg.payload);
+      const prevDirs = new Set($media.map((m) => m.directory));
+      const added = next.filter((m) => !prevDirs.has(m.directory));
+      media.set(next);
+      const newest = added[added.length - 1];
+      if (newest) {
+        lastDownloadedDirectory.set(newest.directory);
+        if (!$locked) {
+          flash($t.downloadedToast.replace('{file}', newest.filename), 4200, 'success');
+          dialogs.update((d) => ({ ...d, downloads: true }));
+        }
+      }
     } else if (msg.type === 'open-preview') {
       const dir = payload.directory;
       let list: MediaEntry[] = [];
@@ -104,6 +134,7 @@
   }
 
   function onKey(e: KeyboardEvent): void {
+    if ($locked) return;
     if (e.key === 'Escape' && !$dialogs.video && !$dialogs.quickSwitcher && !$dialogs.settings && !$dialogs.service && !$dialogs.confirm) {
       dialogs.update((d) => ({ ...d, downloads: false }));
     }
@@ -115,6 +146,11 @@
     }
     if (e.repeat || e.altKey || (!e.ctrlKey && !e.metaKey)) return;
     const k = e.key.toLowerCase();
+    if (k === 'l' && e.shiftKey && $hasPassword) {
+      e.preventDefault();
+      void api.lockNow().catch((error) => flash(error.message, 4500, 'error'));
+      return;
+    }
     if (k >= '1' && k <= '9') {
       const idx = parseInt(k, 10) - 1;
       const svc = $services[idx];
@@ -156,6 +192,17 @@
     });
     const off = api.onEvent(onEvent);
     window.addEventListener('keydown', onKey);
+    // Idle auto-lock (only when a password is set and the user enabled it).
+    const poke = (): void => { lastActivityAt = Date.now(); };
+    const activityEvents: Array<keyof WindowEventMap> = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
+    for (const ev of activityEvents) window.addEventListener(ev, poke, { passive: true });
+    const idleTimer = setInterval(() => {
+      if ($locked || !$hasPassword || !$settings.auto_lock_enabled) return;
+      if (Object.values($guestRuntime).some((rt) => rt?.playingAudio)) return;
+      if (Date.now() - lastActivityAt >= $settings.auto_lock_minutes * 60_000) {
+        void api.lockNow().catch(() => {});
+      }
+    }, 5000);
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const relayout = (): void => {
       applyTheme($settings.theme_mode || 'system');
@@ -164,27 +211,33 @@
     return () => {
       off();
       unsubActive();
+      clearInterval(idleTimer);
+      for (const ev of activityEvents) window.removeEventListener(ev, poke);
       window.removeEventListener('keydown', onKey);
       mq.removeEventListener?.('change', relayout);
     };
   });
 </script>
 
-<div class="shell">
-  <Sidebar />
-  <div class="right">
-    {#if $settings.show_navigation_bar}<TopBar />{/if}
-    <ServiceViews />
-    <DownloadsPanel />
+{#if $locked && $hasPassword}
+  <LockScreen />
+{:else}
+  <div class="shell">
+    <Sidebar />
+    <div class="right">
+      {#if $settings.show_navigation_bar}<TopBar />{/if}
+      <ServiceViews />
+      <DownloadsPanel />
+    </div>
   </div>
-</div>
 
-<VideoModal />
-<SettingsDialog />
-<ServiceDialog />
-<QuickSwitcher />
-<ConfirmDialog />
-<ToastHost />
+  <VideoModal />
+  <SettingsDialog />
+  <ServiceDialog />
+  <QuickSwitcher />
+  <ConfirmDialog />
+  <ToastHost />
+{/if}
 
 <style>
   .shell {

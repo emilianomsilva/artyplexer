@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { services, settings, dialogs, flash, DEFAULT_SETTINGS, askConfirm } from '../lib/store';
+  import { services, settings, dialogs, flash, DEFAULT_SETTINGS, askConfirm, hasPassword } from '../lib/store';
   import type { AppSettings, ServiceConfig } from '../lib/electron';
   import { t, LOCALES } from '../lib/i18n';
   import { reloadGuest } from '../lib/guests';
@@ -9,6 +9,10 @@
   let form: AppSettings = { ...DEFAULT_SETTINGS };
   let selectedId: string | null = null;
   let dialogWasOpen = false;
+  let currentPassword = '';
+  let newPassword = '';
+  let confirmPassword = '';
+  let pwError = '';
 
   // Snapshot settings into a LOCAL form on open (never re-derived while
   // editing, so checkbox bindings can't be clobbered by reactive updates).
@@ -18,6 +22,11 @@
       dialogWasOpen = true;
       tab = 'general';
       form = { ...$settings };
+      currentPassword = '';
+      newPassword = '';
+      confirmPassword = '';
+      pwError = '';
+      void api.lockStatus().then((r) => hasPassword.set(r.hasPassword)).catch(() => {});
     } else if (!open && dialogWasOpen) {
       dialogWasOpen = false;
     }
@@ -38,6 +47,26 @@
   }
   function resetDir(): void {
     form = { ...form, download_dir: '' };
+  }
+  async function applyPassword(mode: 'set' | 'change' | 'remove'): Promise<void> {
+    pwError = '';
+    if (mode !== 'remove') {
+      if (newPassword.length < 6) { pwError = $t.passwordTooShortMsg; return; }
+      if (newPassword !== confirmPassword) { pwError = $t.passwordMismatchMsg; return; }
+    }
+    try {
+      const r = await api.setPassword({
+        currentPassword: $hasPassword ? currentPassword : '',
+        newPassword: mode === 'remove' ? '' : newPassword,
+      });
+      hasPassword.set(r.hasPassword);
+      currentPassword = '';
+      newPassword = '';
+      confirmPassword = '';
+      flash(mode === 'remove' ? $t.passwordRemovedMsg : mode === 'set' ? $t.passwordSetMsg : $t.passwordChangedMsg);
+    } catch (e) {
+      pwError = (e as Error).message;
+    }
   }
   async function save(): Promise<void> {
     try {
@@ -124,6 +153,36 @@
             <span><input type="number" min="1" max="1440" bind:value={form.hibernate_minutes} /> {$t.hibernateMinutesUnit}</span>
           </label>
         {/if}
+        <div class="field">{$t.securityLabel}</div>
+        <div class="pwhint">{$hasPassword ? $t.passwordSetStatus : $t.noPasswordStatus}</div>
+        {#if !$hasPassword}
+          <div class="pwhint">{$t.passwordOptionalHint}</div>
+        {/if}
+        {#if $hasPassword}
+          <label class="pwrow">{$t.currentPasswordLabel}<input type="password" bind:value={currentPassword} autocomplete="current-password" /></label>
+        {/if}
+        <label class="pwrow">{$hasPassword ? $t.newPasswordLabel : $t.lockPasswordLabel}<input type="password" bind:value={newPassword} autocomplete="new-password" /></label>
+        <label class="pwrow">{$t.confirmPasswordLabel}<input type="password" bind:value={confirmPassword} autocomplete="new-password" /></label>
+        {#if pwError}
+          <div class="pwerror" role="alert">{pwError}</div>
+        {/if}
+        <div class="actions left pwactions">
+          {#if $hasPassword}
+            <button type="button" on:click={() => applyPassword('change')}>{$t.changePasswordBtn}</button>
+            <button type="button" class="danger" on:click={() => applyPassword('remove')}>{$t.removePasswordBtn}</button>
+          {:else}
+            <button type="button" on:click={() => applyPassword('set')}>{$t.setPasswordBtn}</button>
+          {/if}
+        </div>
+        {#if $hasPassword}
+          <label class="switch-row">{$t.autoLock}<input type="checkbox" class="toggle" role="switch" bind:checked={form.auto_lock_enabled} /></label>
+          {#if form.auto_lock_enabled}
+            <label class="switch-row">{$t.autoLockAfterLabel}
+              <span><input type="number" min="1" max="1440" bind:value={form.auto_lock_minutes} /> {$t.autoLockMinutesUnit}</span>
+            </label>
+          {/if}
+          <div class="pwhint">{$t.lockNowTitle}</div>
+        {/if}
         <label class="switch-row">{$t.languageLabel}
           <select bind:value={form.language}>
             {#each LOCALES as locale}<option value={locale.code}>{locale.label}</option>{/each}
@@ -151,7 +210,7 @@
           <button class="danger" on:click={deleteSelected}>{$t.deleteServiceBtn}</button>
         </div>
       {:else}
-        <div class="abouttitle">Artyplexer v0.1.0</div>
+        <div class="abouttitle">Artyplexer v0.1.2</div>
         <p class="about">{$t.aboutSubtitle}</p>
         <ul class="about"><li>{$t.aboutBullet1}</li><li>{$t.aboutBullet2}</li><li>{$t.aboutBullet3}</li></ul>
       {/if}
@@ -166,6 +225,11 @@
 
 <style>
   input[type="number"] { width: 5em; }
+  .pwrow { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 6px 0; font-size: 13px; }
+  .pwrow input { flex: 1; max-width: 240px; }
+  .pwhint { color: var(--gx-muted); font-size: 12.5px; margin: 4px 0; }
+  .pwerror { color: #ef4444; font-size: 12.5px; margin: 4px 0; }
+  .pwactions { margin-top: 6px; }
   .dialog.wide { min-width: 520px; max-width: 600px; }
   .dialog .save {
     background-color: #2563eb;

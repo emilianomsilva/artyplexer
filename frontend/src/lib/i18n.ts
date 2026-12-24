@@ -10,6 +10,7 @@ export interface Messages {
   fileSavedIn: string;
   downloadFailed: string;
   mediaReadyToast: string;
+  downloadedToast: string;
   serviceAutoHibernated: string;
 
   // Sidebar & Quick Switcher
@@ -91,6 +92,31 @@ export interface Messages {
   autoHibernateDesc: string;
   hibernateAfterLabel: string;
   hibernateMinutesUnit: string;
+  securityLabel: string;
+  passwordSetStatus: string;
+  noPasswordStatus: string;
+  currentPasswordLabel: string;
+  newPasswordLabel: string;
+  confirmPasswordLabel: string;
+  setPasswordBtn: string;
+  changePasswordBtn: string;
+  removePasswordBtn: string;
+  passwordSetMsg: string;
+  passwordChangedMsg: string;
+  passwordRemovedMsg: string;
+  passwordMismatchMsg: string;
+  passwordTooShortMsg: string;
+  passwordOptionalHint: string;
+  autoLock: string;
+  autoLockAfterLabel: string;
+  autoLockMinutesUnit: string;
+  lockTitle: string;
+  lockSubtitle: string;
+  lockPasswordLabel: string;
+  unlockBtn: string;
+  wrongPasswordMsg: string;
+  tooManyAttemptsMsg: string;
+  lockNowTitle: string;
   downloadLocationLabel: string;
   systemDefaultFolder: string;
   browseBtn: string;
@@ -175,6 +201,7 @@ const EN_US: Messages = {
   fileSavedIn: 'File saved to',
   downloadFailed: 'Download failed',
   mediaReadyToast: 'Media downloaded to temporary cache',
+  downloadedToast: 'Downloaded {file}',
   serviceAutoHibernated: 'hibernated due to inactivity',
 
   sidebarAria: 'Services',
@@ -251,6 +278,31 @@ const EN_US: Messages = {
   autoHibernateDesc: 'Automatically unload idle background tabs to free Chromium RAM (never interrupts audio).',
   hibernateAfterLabel: 'Hibernate after inactivity',
   hibernateMinutesUnit: 'minutes',
+  securityLabel: 'Security',
+  passwordSetStatus: 'A password is set. Artyplexer locks on start, when restored from the tray, and manually.',
+  noPasswordStatus: 'No password set — app lock is off.',
+  currentPasswordLabel: 'Current password',
+  newPasswordLabel: 'New password',
+  confirmPasswordLabel: 'Confirm new password',
+  setPasswordBtn: 'Set password',
+  changePasswordBtn: 'Change password',
+  removePasswordBtn: 'Remove password',
+  passwordSetMsg: 'Password set. App lock is on.',
+  passwordChangedMsg: 'Password changed.',
+  passwordRemovedMsg: 'Password removed. App lock is off.',
+  passwordMismatchMsg: 'New passwords do not match.',
+  passwordTooShortMsg: 'Password must be at least 6 characters long.',
+  passwordOptionalHint: 'Optional: set a password to lock the app on start and when restored from the tray. There is no password recovery.',
+  autoLock: 'Auto-lock when idle',
+  autoLockAfterLabel: 'Auto-lock after inactivity',
+  autoLockMinutesUnit: 'minutes',
+  lockTitle: 'Artyplexer is locked',
+  lockSubtitle: 'Enter your password to continue.',
+  lockPasswordLabel: 'Password',
+  unlockBtn: 'Unlock',
+  wrongPasswordMsg: 'Incorrect password.',
+  tooManyAttemptsMsg: 'Too many attempts. Try again in a few seconds.',
+  lockNowTitle: 'Lock Artyplexer (Ctrl+Shift+L)',
   downloadLocationLabel: 'Default download folder',
   systemDefaultFolder: '(System Downloads folder)',
   browseBtn: 'Browse…',
@@ -328,6 +380,7 @@ const PT_BR: Messages = {
   fileSavedIn: 'Arquivo salvo em',
   downloadFailed: 'Falha no download',
   mediaReadyToast: 'Mídia salva no cache temporário',
+  downloadedToast: 'Baixado {file}',
   serviceAutoHibernated: 'hibernado por inatividade',
 
   sidebarAria: 'Serviços',
@@ -404,6 +457,31 @@ const PT_BR: Messages = {
   autoHibernateDesc: 'Descarrega abas ociosas em segundo plano para liberar RAM (nunca interrompe áudio).',
   hibernateAfterLabel: 'Hibernar após inatividade',
   hibernateMinutesUnit: 'minutos',
+  securityLabel: 'Segurança',
+  passwordSetStatus: 'Uma senha está definida. O Artyplexer bloqueia na abertura, ao restaurar da bandeja e manualmente.',
+  noPasswordStatus: 'Nenhuma senha definida — o bloqueio do app está desligado.',
+  currentPasswordLabel: 'Senha atual',
+  newPasswordLabel: 'Nova senha',
+  confirmPasswordLabel: 'Confirmar nova senha',
+  setPasswordBtn: 'Definir senha',
+  changePasswordBtn: 'Alterar senha',
+  removePasswordBtn: 'Remover senha',
+  passwordSetMsg: 'Senha definida. Bloqueio do app ativado.',
+  passwordChangedMsg: 'Senha alterada.',
+  passwordRemovedMsg: 'Senha removida. Bloqueio do app desligado.',
+  passwordMismatchMsg: 'As novas senhas não coincidem.',
+  passwordTooShortMsg: 'A senha deve ter pelo menos 6 caracteres.',
+  passwordOptionalHint: 'Opcional: defina uma senha para bloquear o app na abertura e ao restaurar da bandeja. Não há recuperação de senha.',
+  autoLock: 'Bloquear automaticamente em ociosidade',
+  autoLockAfterLabel: 'Bloquear após inatividade',
+  autoLockMinutesUnit: 'minutos',
+  lockTitle: 'O Artyplexer está bloqueado',
+  lockSubtitle: 'Digite sua senha para continuar.',
+  lockPasswordLabel: 'Senha',
+  unlockBtn: 'Desbloquear',
+  wrongPasswordMsg: 'Senha incorreta.',
+  tooManyAttemptsMsg: 'Muitas tentativas. Tente novamente em alguns segundos.',
+  lockNowTitle: 'Bloquear Artyplexer (Ctrl+Shift+L)',
   downloadLocationLabel: 'Pasta padrão de downloads',
   systemDefaultFolder: '(Pasta Downloads do sistema)',
   browseBtn: 'Procurar…',

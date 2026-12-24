@@ -54,6 +54,9 @@ export async function ensureGuest(id: string, url: string, container: HTMLElemen
   const wv = document.createElement('webview') as unknown as GuestWebviewElement;
   wv.setAttribute('partition', partition);
   wv.setAttribute('preload', 'file://' + preload);
+  // allowpopups lets window.open reach main at all; main's
+  // setWindowOpenHandler denies the in-app window and routes the URL to the
+  // OS default browser instead (denyWindowOpen).
   wv.setAttribute('allowpopups', '');
   wv.className = 'guest';
   container.appendChild(wv);
@@ -131,11 +134,6 @@ ${overlaySrc}`
   }, 20000);
 
   overlayTimers.set(wv, timer);
-
-  wv.addEventListener('new-window', ((e: Event) => {
-    const targetUrl = (e as CustomEvent & { url?: string }).url ?? (e as unknown as { url: string }).url;
-    if (typeof targetUrl === 'string') void api.openExternal(targetUrl);
-  }) as EventListener);
 
   if (wv.isConnected) wv.src = url;
   else clearInterval(timer);

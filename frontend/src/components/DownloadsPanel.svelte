@@ -1,10 +1,14 @@
 <script lang="ts">
-  import { settings, media, dialogs, flash } from '../lib/store';
+  import { settings, media, dialogs, flash, lastDownloadedDirectory } from '../lib/store';
   import type { MediaEntry } from '../lib/electron';
   import { api } from '../lib/api';
   import { t } from '../lib/i18n';
   import { formatExpiry } from '../lib/icons';
 
+  function closePanel(): void {
+    lastDownloadedDirectory.set(null);
+    dialogs.update((d) => ({ ...d, downloads: false }));
+  }
   async function openIt(m: MediaEntry): Promise<void> {
     try {
       await api.openMedia(m.directory);
@@ -28,7 +32,7 @@
 
 {#if $dialogs.downloads}
 <aside class="dl" aria-label={$t.downloadsHeader}>
-  <header><h2>{$t.downloadsHeader}</h2><button aria-label={$t.closeBtn} on:click={() => dialogs.update((d) => ({ ...d, downloads: false }))}>×</button></header>
+  <header><h2>{$t.downloadsHeader}</h2><button aria-label={$t.closeBtn} on:click={closePanel}>×</button></header>
   {#if !$media.length}
     <div class="empty">{$t.downloadsEmpty}</div>
   {:else}
@@ -36,7 +40,7 @@
       <thead><tr><th>{$t.colFile}</th><th>{$t.colService}</th><th>{$t.colExpires}</th><th></th></tr></thead>
       <tbody>
         {#each $media as m (m.directory)}
-          <tr>
+          <tr class:new-row={m.directory === $lastDownloadedDirectory}>
             <td title={m.filename}>{m.filename}</td>
             <td>{m.service_name}</td>
             <td>{formatExpiry(m.expires_at, $settings.language)}</td>
@@ -63,4 +67,6 @@
   .ops { white-space: nowrap; text-align: right; }
   .ops button { margin-left: 6px; }
   .hint { color: var(--gx-muted); font-size: 12.5px; }
+  tr.new-row td { background: var(--gx-active); animation: newRowPulse 1.6s ease-out; }
+  @keyframes newRowPulse { from { background: var(--gx-accent); } to { background: var(--gx-active); } }
 </style>

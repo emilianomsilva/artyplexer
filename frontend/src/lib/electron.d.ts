@@ -33,6 +33,18 @@ export interface AppSettings {
   show_navigation_bar: boolean;
   auto_hibernate: boolean;
   hibernate_minutes: number;
+  auto_lock_enabled: boolean;
+  auto_lock_minutes: number;
+}
+
+export interface LockStatus {
+  hasPassword: boolean;
+  locked: boolean;
+}
+
+export interface VerifyResult extends LockStatus {
+  ok: boolean;
+  retryAfterMs?: number;
 }
 
 export interface MediaEntry {
@@ -50,6 +62,8 @@ export interface StateSnapshot {
   services: ServiceConfig[];
   settings: AppSettings;
   media: MediaEntry[];
+  hasPassword?: boolean;
+  locked?: boolean;
 }
 
 export interface BusMessage {
@@ -75,6 +89,10 @@ export interface ElectronAPI {
   openDirDialog(current: string): Promise<string | null>;
   setTitle(title: string): Promise<void>;
   setActive(id: string): Promise<void>;
+  lockStatus(): Promise<LockStatus>;
+  setPassword(payload: { currentPassword: string; newPassword: string }): Promise<LockStatus>;
+  verifyPassword(password: string): Promise<VerifyResult>;
+  lockNow(): Promise<LockStatus>;
   quitApp(): Promise<void>;
   onEvent(cb: (msg: BusMessage) => void): () => void;
 }
